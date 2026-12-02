@@ -17,7 +17,7 @@
     {
       "role": "segmentation",
       "id": "crack500-unet-resnet34-v1.0",
-      "sha256": "684484b1f408b3e3af18115613f9713a8ec8d62b5f697976a877a2614abc2163"
+      "sha256": "452d1060e434507c01f3ff1363a547738f75791d60c4acfea09876f9885293a5"
     },
     {
       "role": "localisation",

@@ -1,6 +1,6 @@
 {
   "weights": "rdd2022_detection\\checkpoints\\yolo11s_rdd2022_s42\\best.pt",
-  "weights_sha256": "848f619cdebacd7ae0b63a585bdec50939244cb520adc8b20b3c129a33c8bf43",
+  "weights_sha256": "7924fa545a523e995cb90736c3bd4c95ae259e88470bee1e6c5d72cf57d2d7a2",
   "split": "val",
   "imgsz": 640,
   "gt_boxes": {

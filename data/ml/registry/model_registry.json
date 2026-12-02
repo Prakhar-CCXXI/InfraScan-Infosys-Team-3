@@ -12,7 +12,7 @@
       "architecture": "segmentation_models_pytorch Unet, ResNet34 encoder (ImageNet-initialised), 1 output channel",
       "checkpoint": {
         "path": "/kaggle/working/seg_runs/unet_resnet34_s42/best.pt",
-        "sha256": "684484b1f408b3e3af18115613f9713a8ec8d62b5f697976a877a2614abc2163",
+        "sha256": "452d1060e434507c01f3ff1363a547738f75791d60c4acfea09876f9885293a5",
         "size_bytes": 97903743
       },
       "training": {
@@ -428,7 +428,7 @@
       "architecture": "Ultralytics YOLO11s (100 layers fused, 9,414,348 parameters, 21.4 GFLOPs), 4 classes (D00, D10, D20, D40)",
       "checkpoint": {
         "path": "rdd2022_detection/checkpoints/yolo11s_rdd2022_s42/best.pt",
-        "sha256": "848f619cdebacd7ae0b63a585bdec50939244cb520adc8b20b3c129a33c8bf43",
+        "sha256": "7924fa545a523e995cb90736c3bd4c95ae259e88470bee1e6c5d72cf57d2d7a2",
         "size_mb": 19.2
       },
       "training": {

@@ -4,9 +4,9 @@
     "config": {
       "yolo_conf": 0.22,
       "gate": "box",
-      "margin": 16,
-      "t_in": 0.28,
-      "t_out": null,
+      "margin": 64,
+      "t_in": 0.3,
+      "t_out": 0.45,
       "yolo_imgsz": 640,
       "min_roi": 96
     }

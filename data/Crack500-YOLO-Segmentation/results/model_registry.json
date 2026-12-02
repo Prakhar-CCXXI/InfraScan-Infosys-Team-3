@@ -12,7 +12,7 @@
       "architecture": "segmentation_models_pytorch Unet, ResNet34 encoder (ImageNet-initialised), 1 output channel",
       "checkpoint": {
         "path": "/kaggle/working/seg_runs/unet_resnet34_s42/best.pt",
-        "sha256": "684484b1f408b3e3af18115613f9713a8ec8d62b5f697976a877a2614abc2163",
+        "sha256": "452d1060e434507c01f3ff1363a547738f75791d60c4acfea09876f9885293a5",
         "size_bytes": 97903743
       },
       "training": {

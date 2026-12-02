@@ -211,6 +211,49 @@ class HybridCrackPipeline:
         return canvas
 
     # --- full hybrid ---
+    @staticmethod
+    def _clean_mask_and_boxes(mask, prob=None, min_area=35, pad=12, merge_gap=24):
+        """Remove tiny noise specks and derive tight, aligned bounding boxes from the U-Net mask."""
+        H, W = mask.shape[:2]
+        m = (mask > 0).astype(np.uint8)
+        if not m.any():
+            return m, []
+
+        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+        clean = np.zeros_like(m)
+        for i in range(1, num_labels):
+            if int(stats[i, cv2.CC_STAT_AREA]) >= min_area:
+                clean[labels == i] = 1
+        if not clean.any():
+            return clean, []
+
+        k = max(3, int(merge_gap) | 1)
+        grouped = cv2.dilate(clean, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        g_num, g_map, _, _ = cv2.connectedComponentsWithStats(grouped, connectivity=8)
+
+        raw_boxes = []
+        for i in range(1, g_num):
+            ys, xs = np.where((g_map == i) & (clean > 0))
+            if xs.size == 0:
+                continue
+            x0 = max(0, int(xs.min()) - pad)
+            y0 = max(0, int(ys.min()) - pad)
+            x1 = min(W, int(xs.max()) + 1 + pad)
+            y1 = min(H, int(ys.max()) + 1 + pad)
+            raw_boxes.append((x0, y0, x1, y1))
+
+        merged = merge_boxes(raw_boxes)
+        out_boxes = []
+        for x0, y0, x1, y1 in merged:
+            conf = 0.85
+            if prob is not None:
+                roi_m = clean[y0:y1, x0:x1] > 0
+                roi_p = prob[y0:y1, x0:x1]
+                if roi_m.any():
+                    conf = float(np.percentile(roi_p[roi_m], 85))
+            out_boxes.append(dict(xyxy=[float(x0), float(y0), float(x1), float(y1)], conf=round(conf, 4)))
+        return clean, out_boxes
+
     def predict(self, bgr, cfg: HybridConfig | None = None, measure=True):
         from geometry import crack_geometry   # local import keeps module usable without skimage for helpers
 
@@ -238,10 +281,12 @@ class HybridCrackPipeline:
             else:
                 prob, mode = self.unet_prob(rgb), "full_image_dual_threshold"
             hybrid = fuse(prob, region, cfg.t_in, cfg.t_out)
+
+        hybrid, aligned_boxes = self._clean_mask_and_boxes(hybrid, prob, min_area=35, pad=12, merge_gap=24)
         self.sync(); T["unet_fuse_ms"] = 1000 * (time.perf_counter() - t1); T["total_ms"] = T["yolo_ms"] + T["unet_fuse_ms"]
 
         res = dict(mode=mode, image_size=dict(width=W, height=H), yolo_detected=bool(len(boxes)),
-                   boxes=[dict(xyxy=[float(v) for v in b], conf=float(c)) for b, c in zip(boxes, confs)],
+                   boxes=aligned_boxes,
                    yolo_mask=yolo_mask, hybrid_mask=hybrid, hybrid_prob=prob, timing_ms=T, config=asdict(cfg))
         if measure:
             res["measurements"] = crack_geometry(hybrid)

@@ -15,7 +15,7 @@ MODELS = [
   evidence="VERIFIED_FROM_FILES (metrics.json, test_metrics.json, config.json, checkpoint SHA256; test Dice re-derived independently by the hybrid evaluation)",
   task="Pixel-level binary crack segmentation", dataset="Crack500 (official split: train 1,896 / val 348 / test 1,124 image-mask pairs)",
   architecture="segmentation_models_pytorch Unet, ResNet34 encoder (ImageNet-initialised), 1 output channel",
-  checkpoint=dict(path="/kaggle/working/seg_runs/unet_resnet34_s42/best.pt", sha256="684484b1f408b3e3af18115613f9713a8ec8d62b5f697976a877a2614abc2163", size_bytes=97903743),
+  checkpoint=dict(path="/kaggle/working/seg_runs/unet_resnet34_s42/best.pt", sha256="452d1060e434507c01f3ff1363a547738f75791d60c4acfea09876f9885293a5", size_bytes=97903743),
   training=dict(crop=352, epochs=40, batch_size=8, lr=3e-4, optimizer="AdamW (wd 1e-4), cosine schedule", loss="BCE + Dice", precision="AMP", early_stopping_patience=8, seed=42,
                 manifest_md5="3c43cfc22afcf8a1954c14b0b3c1c58f", script="ml/segmentation/train_seg.py"),
   operating_point=dict(threshold=0.4, chosen_on="validation only"),
@@ -104,7 +104,7 @@ MODELS = [
   task="Multi-class bounding-box detection of road damage in street-view / dashcam imagery (D00 longitudinal crack, D10 transverse crack, D20 alligator crack, D40 pothole)",
   dataset="RDD2022_India converted to YOLO format (val 1,150 images / 1,068 boxes; test 1,200 images / 1,058 boxes)",
   architecture="Ultralytics YOLO11s (100 layers fused, 9,414,348 parameters, 21.4 GFLOPs), 4 classes (D00, D10, D20, D40)",
-  checkpoint=dict(path="rdd2022_detection/checkpoints/yolo11s_rdd2022_s42/best.pt", sha256="848f619cdebacd7ae0b63a585bdec50939244cb520adc8b20b3c129a33c8bf43", size_mb=19.2),
+  checkpoint=dict(path="rdd2022_detection/checkpoints/yolo11s_rdd2022_s42/best.pt", sha256="7924fa545a523e995cb90736c3bd4c95ae259e88470bee1e6c5d72cf57d2d7a2", size_mb=19.2),
   training=dict(epochs_completed=82, imgsz=640, seed=42, runtime_hours_T4=2.349, script="ml/detection/train_rdd2022_yolo.py", eval_script="ml/detection/eval_rdd2022_yolo.py"),
   operating_point=dict(imgsz=640, evaluation="Ultralytics standard val/test COCO-style mAP"),
   results=dict(

@@ -235,8 +235,13 @@ def _extract_bgr_from_preprocess(pre: Any) -> np.ndarray | None:
     return arr
 
 
-def _unet_seg_gradcam(model: Any, rgb_uint8: np.ndarray, device: Any) -> np.ndarray | None:
-    """Compute Seg-Grad-CAM on U-Net's final decoder block, backpropagating only predicted crack pixels."""
+def _unet_seg_gradcam(
+    model: Any,
+    rgb_uint8: np.ndarray,
+    device: Any,
+    mask_gray: np.ndarray | None = None,
+) -> np.ndarray | None:
+    """Compute Seg-Grad-CAM on U-Net's final decoder block, aligned to the predicted segmentation mask."""
     import torch
     import torch.nn as nn
     import torch.nn.functional as F
@@ -265,6 +270,13 @@ def _unet_seg_gradcam(model: Any, rgb_uint8: np.ndarray, device: Any) -> np.ndar
         rgb512 = cv2.resize(rgb_uint8, (512, 512), interpolation=cv2.INTER_LINEAR)
         x = torch.from_numpy(normalize_imagenet(rgb512)).unsqueeze(0).to(device)
         x.requires_grad_(True)
+
+        mask_512 = None
+        if isinstance(mask_gray, np.ndarray) and mask_gray.size > 0 and float(mask_gray.max()) > 0:
+            mask_512 = (
+                cv2.resize(mask_gray, (512, 512), interpolation=cv2.INTER_NEAREST) > 127
+            ).astype(np.float32)
+
         with torch.enable_grad():
             logits = model(x)
             if isinstance(logits, (tuple, list)):
@@ -272,8 +284,14 @@ def _unet_seg_gradcam(model: Any, rgb_uint8: np.ndarray, device: Any) -> np.ndar
             if logits.ndim == 4 and logits.shape[1] > 1:
                 logits = logits[:, 1:2, :, :]
             probs = torch.sigmoid(logits)
-            crack_mask = (probs > 0.25).float()
-            score = (logits * crack_mask).sum() if crack_mask.sum() > 0 else logits.max()
+
+            if mask_512 is not None and mask_512.sum() > 0:
+                target_mask = torch.from_numpy(mask_512).unsqueeze(0).unsqueeze(0).to(device)
+                score = (logits * target_mask).sum()
+            else:
+                crack_mask = (probs > 0.20).float()
+                score = (logits * crack_mask).sum() if crack_mask.sum() > 0 else logits.max()
+
             if not activations:
                 return None
             acts = activations[0]
@@ -286,16 +304,29 @@ def _unet_seg_gradcam(model: Any, rgb_uint8: np.ndarray, device: Any) -> np.ndar
         if float(cam_np.max()) < 1e-6:
             cam_np = probs.squeeze().detach().cpu().numpy().astype(np.float32)
 
+        if cam_np.shape[:2] != (512, 512):
+            cam_np = cv2.resize(cam_np, (512, 512), interpolation=cv2.INTER_CUBIC)
+
         cam_np = cv2.GaussianBlur(cam_np, (0, 0), sigmaX=4)
         cmin, cmax = float(cam_np.min()), float(cam_np.max())
-        if cmax - cmin > 1e-8:
-            return (cam_np - cmin) / (cmax - cmin)
-        return np.zeros_like(cam_np)
+        cam_norm = (cam_np - cmin) / (cmax - cmin) if cmax - cmin > 1e-8 else np.zeros_like(cam_np)
+
+        # Keep Grad-CAM spatially aligned with the final hybrid segmentation mask
+        if mask_512 is not None and mask_512.sum() > 0:
+            glow = cv2.GaussianBlur(mask_512, (0, 0), sigmaX=12)
+            gmax = float(glow.max())
+            if gmax > 1e-8:
+                glow = glow / gmax
+                cam_norm = 0.6 * (cam_norm * (0.25 + 0.75 * glow)) + 0.4 * glow
+                cmin, cmax = float(cam_norm.min()), float(cam_norm.max())
+                if cmax - cmin > 1e-8:
+                    cam_norm = (cam_norm - cmin) / (cmax - cmin)
+
+        return cam_norm
     finally:
         handle.remove()
         model.zero_grad(set_to_none=True)
         model.train(was_training)
-
 
 def _save_extra_visuals(
     image_bytes: bytes,
@@ -305,6 +336,7 @@ def _save_extra_visuals(
     stem: str,
     ai_service: AIInferenceService,
     use_classifier_cam: bool = False,
+    mask_bytes: bytes | None = None,
 ) -> dict[str, str]:
     """Generate and save preprocessed image + Grad-CAM heatmap (U-Net Seg-Grad-CAM or ConvNeXt fallback) under UPLOAD_DIR."""
     _ensure_extra_ml_paths()
@@ -353,7 +385,11 @@ def _save_extra_visuals(
                 else:
                     unet_model, device = _find_loaded_unet(ai_service)
                     if unet_model is not None:
-                        cam = _unet_seg_gradcam(unet_model, rgb, device)
+                        mask_gray = None
+                        if mask_bytes:
+                            m_arr = np.frombuffer(mask_bytes, dtype=np.uint8)
+                            mask_gray = cv2.imdecode(m_arr, cv2.IMREAD_GRAYSCALE)
+                        cam = _unet_seg_gradcam(unet_model, rgb, device, mask_gray=mask_gray)
                     else:
                         logger.warning("Grad-CAM skipped: no loaded U-Net nn.Module found on ai_service")
 
@@ -392,7 +428,6 @@ def _save_extra_visuals(
             logger.exception("Grad-CAM export failed")
 
     return urls
-
 
 def _detections_from_defects(details: dict[str, Any]) -> list[dict[str, Any]]:
     """Rebuild Results.jsx detection rows from persisted road-scene `defects` (bounding_box.class_name/confidence)."""
@@ -657,6 +692,7 @@ async def process_and_store_image(
     upload_dir.mkdir(parents=True, exist_ok=True)
     destination_path = upload_dir / unique_filename
     visuals: dict[str, str] = {"original": f"/uploads/{unique_filename}"}
+    mask_bytes: bytes | None = None
 
     try:
         async with aiofiles.open(destination_path, "wb") as buffer:
@@ -667,6 +703,7 @@ async def process_and_store_image(
             lower = artifact_name.lower()
             if "mask" in lower:
                 visuals["mask"] = f"/uploads/{artifact_name}"
+                mask_bytes = artifact_bytes
             elif "overlay" in lower or "detect" in lower or "box" in lower:
                 visuals["detect"] = f"/uploads/{artifact_name}"
     except Exception as exc:
@@ -693,6 +730,7 @@ async def process_and_store_image(
         stem=stem,
         ai_service=ai_service,
         use_classifier_cam=use_classifier_cam,
+        mask_bytes=mask_bytes,
     )
     visuals.update(extra_visuals)
 
