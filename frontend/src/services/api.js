@@ -5,6 +5,12 @@ import { mock } from './mockApi.js';
 const BASE = import.meta.env.VITE_API_BASE_URL || '';
 export const isMock = false; // By default connected to live backend; falls back seamlessly to demo data on errors
 
+/** Resolve a backend-relative media path (e.g. /uploads/…) against VITE_API_BASE_URL. */
+export const mediaUrl = (path) => {
+  if (!path) return null;
+  return path.startsWith('http') ? path : `${BASE}${path}`;
+};
+
 export const ROLE_MAP = {
   ADMIN: 'Administrator',
   CIVIL_ENGINEER: 'Civil Engineer',
@@ -470,7 +476,18 @@ export const api = {
 
   // Image upload & AI inference
   uploadImages: (fd) => http('/api/v1/images/upload', { method: 'POST', body: fd }),
-  getAnalysis: (id) => use(() => http(`/api/v1/predictions/asset/${id}`), () => mock.getAnalysis(id))(),
+  updateReview: (predictionId, status, notes) =>
+    http(`/api/v1/predictions/${predictionId}/review`, {
+      method: 'PATCH',
+      body: { status, notes },
+    }),
+  getAnalysis: (id) => {
+    const cleanId = String(id || '').replace(/^PRED-/i, '');
+    const endpoint = /^\d+$/.test(cleanId)
+      ? `/api/v1/predictions/${cleanId}/analysis`
+      : '/api/v1/predictions/latest/analysis';
+    return use(() => http(endpoint), () => mock.getAnalysis(id))();
+  },
 
   // Reports
   getReports: use(
