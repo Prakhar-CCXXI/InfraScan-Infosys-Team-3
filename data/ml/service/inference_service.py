@@ -313,7 +313,7 @@ class InferenceService:
         return self._clf
 
     def health(self):
-        return dict(loaded_models=dict(self.loaded), severity_config=dict(id=self._sev_cfg["config_id"], status=self._sev_cfg["status"]), device=self.cfg.device or "auto")
+        return dict(loaded_models=dict(self.loaded), severity_config=dict(id=self._sev_cfg["config_id"], status=self._sev_cfg["status"]), device=self.cfg.device or "auto", unet_runtime=getattr(self._pipe, "unet_runtime", "not_loaded"))
 
     # ---------------- public API ----------------
     def analyze(self, raw: bytes, content_type: str | None = None, profile: str = "close_up", *, mm_per_px=None, calibration_source=None,
@@ -396,6 +396,7 @@ class InferenceService:
             except Exception as exc:
                 logger.warning("Re-measure after stain filter failed: %s", exc)
 
+        out["runtime"] = {"unet": getattr(pipe, "unet_runtime", "pytorch")}
         size = out["coordinate_frame"]
         out["severity"] = sev.assess(out["measurements"], None, dict(width=size["width"], height=size["height"]), out["warnings"], self._sev_cfg, mm_per_px)
 

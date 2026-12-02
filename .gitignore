@@ -31,3 +31,6 @@ data/sample_cracks/
 data/rdd2022_detection/checkpoints/
 data/cam_out/
 data/cam_out_sdnet/
+
+# Generated ONNX inference exports (recreate via data/ml/scripts/export_and_benchmark_onnx.py)
+*.onnx

@@ -11,6 +11,7 @@ If YOLO finds nothing: empty mask when t_out is None, else only very confident U
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -133,7 +134,7 @@ def render_panel(bgr, res, gt=None, unet_mask=None, width=480):
 
 # ----------------------------- model-backed pipeline -----------------------------
 class HybridCrackPipeline:
-    def __init__(self, yolo_ckpt, unet_ckpt, device=None, encoder="resnet34", cfg: HybridConfig | None = None):
+    def __init__(self, yolo_ckpt, unet_ckpt, device=None, encoder="resnet34", cfg: HybridConfig | None = None, use_onnx: bool | None = None):
         import segmentation_models_pytorch as smp
         import torch
 
@@ -148,6 +149,29 @@ class HybridCrackPipeline:
         self.unet.load_state_dict(torch.load(str(unet_ckpt), map_location=self.device))
         self.unet.to(self.device).eval()
         self.cfg = cfg or HybridConfig()
+        self._unet_ort = None
+        self.unet_runtime = "pytorch"
+        want_onnx = (
+            os.environ.get("INFRASCAN_USE_ONNX", "0").strip().lower() in ("1", "true", "yes")
+            if use_onnx is None
+            else bool(use_onnx)
+        )
+        if want_onnx and self.device.type == "cpu":
+            onnx_path = Path(str(unet_ckpt)).with_suffix(".onnx")
+            if onnx_path.is_file():
+                try:
+                    import onnxruntime as ort
+                    sess_opts = ort.SessionOptions()
+                    sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                    self._unet_ort = ort.InferenceSession(
+                        str(onnx_path),
+                        sess_options=sess_opts,
+                        providers=["CPUExecutionProvider"],
+                    )
+                    self.unet_runtime = "onnxruntime"
+                except Exception:
+                    self._unet_ort = None
+                    self.unet_runtime = "pytorch"
 
     def sync(self):
         if self.device.type == "cuda":
@@ -178,6 +202,10 @@ class HybridCrackPipeline:
         ph, pw = (32 - H % 32) % 32, (32 - W % 32) % 32
         if ph or pw:
             x = F.pad(x, (0, pw, 0, ph), mode="reflect" if (ph < H and pw < W) else "replicate")
+        if self._unet_ort is not None and self.device.type == "cpu":
+            inp = x.detach().cpu().numpy().astype(np.float32, copy=False)
+            logits = self._unet_ort.run(["logits"], {"input": inp})[0]
+            return self.torch.sigmoid(self.torch.from_numpy(logits).float())[..., :H, :W]
         return self.torch.sigmoid(self.unet(x).float())[..., :H, :W]
 
     def _unet_run(self, rgb):
