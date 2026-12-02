@@ -231,7 +231,7 @@ export default function Upload() {
                 onChange={(e) => setF({ ...f, sensitivity: e.target.value })}
               >
                 <option value="strict">Strict (fewer false positives on stained/noisy walls)</option>
-                <option value="balanced">Balanced (recommended ? validated default thresholds)</option>
+                <option value="balanced">Balanced (recommended - validated default thresholds)</option>
                 <option value="sensitive">Sensitive (catches fainter hairline cracks &amp; potholes)</option>
               </select>
             </Field>

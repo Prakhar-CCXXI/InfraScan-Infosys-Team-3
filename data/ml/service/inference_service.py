@@ -173,31 +173,41 @@ def detect_scene_profile(bgr: np.ndarray) -> dict:
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
 
-    top_end = max(1, int(sh * 0.35))
+    top_end = max(1, int(sh * 0.40))
     bot_start = min(sh - 1, int(sh * 0.60))
 
     top_bgr, bot_bgr = small[:top_end], small[bot_start:]
     top_hsv, bot_hsv = hsv[:top_end], hsv[bot_start:]
     top_lab, bot_lab = lab[:top_end], lab[bot_start:]
 
-    # 1. Sky/horizon luminance drop (top brighter than bottom road surface; uniform walls have small delta)
-    top_v = float(top_hsv[:, :, 2].mean())
-    bot_v = float(bot_hsv[:, :, 2].mean())
-    v_drop = top_v - bot_v
+    # 1. Sky/horizon luminance drop
+    top_v_arr = top_hsv[:, :, 2].astype(np.float32)
+    bot_v_arr = bot_hsv[:, :, 2].astype(np.float32)
+    v_drop = float(top_v_arr.mean() - bot_v_arr.mean())
 
     # 2. Top vs. bottom material color difference in LAB space
     lab_diff = float(np.linalg.norm(top_lab.mean(axis=(0, 1)) - bot_lab.mean(axis=(0, 1))))
 
-    # 3. Blue-sky cue concentrated in upper frame (B > R + 12 and bright)
+    # 3. Blue-sky cue in upper frame (B > R + 12 and bright)
     top_blue = float(((top_bgr[:, :, 0].astype(np.int16) - top_bgr[:, :, 2].astype(np.int16) > 12) & (top_hsv[:, :, 2] > 115)).mean())
     bot_blue = float(((bot_bgr[:, :, 0].astype(np.int16) - bot_bgr[:, :, 2].astype(np.int16) > 12) & (bot_hsv[:, :, 2] > 115)).mean())
     blue_sky_diff = max(0.0, top_blue - bot_blue)
 
-    # 4. Roadside saturation cue (foliage, signs, vehicles in upper 60% vs. grey concrete/asphalt)
+    # 4. Overcast/white sky cue (blown-out low-saturation upper pixels vs. lower road surface)
+    top_bright_sky = float(((top_hsv[:, :, 2] >= 215) & (top_hsv[:, :, 1] <= 45)).mean())
+    bot_bright_sky = float(((bot_hsv[:, :, 2] >= 215) & (bot_hsv[:, :, 1] <= 45)).mean())
+    overcast_sky_diff = max(0.0, top_bright_sky - bot_bright_sky)
+
+    # 5. Upper-frame dynamic range (dark trees/poles/buildings silhouetted against bright sky)
+    top_v_std = float(top_v_arr.std())
+    bot_v_std = float(bot_v_arr.std())
+    top_v_span = float(np.percentile(top_v_arr, 90) - np.percentile(top_v_arr, 10))
+
+    # 6. Roadside color saturation cue (foliage, signs, vehicles in upper 60%)
     upper_hsv = hsv[:max(1, int(sh * 0.60))]
     high_sat_ratio = float(((upper_hsv[:, :, 1] > 65) & (upper_hsv[:, :, 2] > 45)).mean())
 
-    # 5. Mild landscape aspect-ratio tie-breaker
+    # 7. Mild landscape aspect-ratio tie-breaker
     aspect = float(w) / float(max(h, 1))
 
     score = 0.0
@@ -216,7 +226,19 @@ def detect_scene_profile(bgr: np.ndarray) -> dict:
 
     if blue_sky_diff >= 0.08:
         score += 0.30
-        reasons.append(f"sky signature in upper frame ({blue_sky_diff * 100:.0f}%)")
+        reasons.append(f"blue sky in upper frame ({blue_sky_diff * 100:.0f}%)")
+
+    if overcast_sky_diff >= 0.18:
+        score += 0.35
+        reasons.append(f"overcast/bright sky in upper frame ({overcast_sky_diff * 100:.0f}%)")
+    elif overcast_sky_diff >= 0.08:
+        score += 0.15
+
+    if top_v_std >= 58.0 and top_v_span >= 150.0 and top_v_std >= bot_v_std + 10.0:
+        score += 0.35
+        reasons.append(f"upper sky/canopy contrast (std {top_v_std:.0f}, span {top_v_span:.0f})")
+    elif top_v_std >= 48.0 and top_v_span >= 120.0 and top_v_std >= bot_v_std + 8.0:
+        score += 0.15
 
     if high_sat_ratio >= 0.12:
         score += 0.30
@@ -228,7 +250,7 @@ def detect_scene_profile(bgr: np.ndarray) -> dict:
         score += 0.10
 
     score = round(min(1.0, score), 3)
-    resolved = "road_scene" if score >= 0.50 else "close_up"
+    resolved = "road_scene" if score >= 0.60 else "close_up"
     reason = (
         "Auto-selected road_scene: " + "; ".join(reasons)
         if resolved == "road_scene" and reasons
@@ -243,6 +265,10 @@ def detect_scene_profile(bgr: np.ndarray) -> dict:
             "v_drop": round(v_drop, 2),
             "lab_diff": round(lab_diff, 2),
             "blue_sky_diff": round(blue_sky_diff, 4),
+            "overcast_sky_diff": round(overcast_sky_diff, 4),
+            "top_v_std": round(top_v_std, 2),
+            "bot_v_std": round(bot_v_std, 2),
+            "top_v_span": round(top_v_span, 2),
             "high_sat_ratio": round(high_sat_ratio, 4),
             "aspect_ratio": round(aspect, 2),
         },
@@ -333,7 +359,25 @@ class InferenceService:
             resolved_profile = auto_info["resolved"]
         try:
             with self._lock:                               # one inference at a time per process (GPU memory, model state)
-                if resolved_profile == "close_up":
+                if auto_info is not None and 0.45 <= auto_info["score"] < 0.60:
+                    probe = self._road(pre.processed_bgr, meta, return_overlay, sensitivity=sensitivity)
+                    dets = probe.result.get("detections") or []
+                    top_conf = max((float(d.get("confidence", 0.0)) for d in dets), default=0.0)
+                    if top_conf >= 0.30:
+                        auto_info["resolved"] = "road_scene"
+                        auto_info["reason"] = (
+                            f"Borderline scene (score {auto_info['score']:.2f}) confirmed as road_scene "
+                            f"by YOLO11s ({len(dets)} detection(s), max conf {top_conf:.2f})"
+                        )
+                        ans = probe
+                    else:
+                        auto_info["resolved"] = "close_up"
+                        auto_info["reason"] = (
+                            f"Borderline scene (score {auto_info['score']:.2f}) routed to close_up "
+                            f"(no confident road detections)"
+                        )
+                        ans = self._closeup(pre.processed_bgr, meta, mm_per_px, calibration_source, classify, return_overlay, sensitivity=sensitivity)
+                elif resolved_profile == "close_up":
                     ans = self._closeup(pre.processed_bgr, meta, mm_per_px, calibration_source, classify, return_overlay, sensitivity=sensitivity)
                 else:
                     ans = self._road(pre.processed_bgr, meta, return_overlay, sensitivity=sensitivity)
@@ -464,7 +508,7 @@ class InferenceService:
     def _road(self, bgr, meta, return_overlay, sensitivity: str = "balanced"):
         m = self._ensure_rdd(); t0 = time.perf_counter(); H, W = bgr.shape[:2]
         preset = SENSITIVITY_PRESETS.get(sensitivity, SENSITIVITY_PRESETS["balanced"])
-        rdd_conf = rdd_conf if sensitivity == "balanced" else float(preset["rdd_conf"])
+        rdd_conf = self.cfg.rdd_conf if sensitivity == "balanced" else float(preset["rdd_conf"])
         kw = dict(device=self.cfg.device) if self.cfg.device is not None else {}
         r = m.predict(bgr, imgsz=640, conf=rdd_conf, verbose=False, **kw)[0]
         dets = []
