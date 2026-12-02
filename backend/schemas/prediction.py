@@ -2,7 +2,8 @@ from datetime import datetime
 from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
-InferenceProfile = Literal["close_up", "road_scene"]
+InferenceProfile = Literal["close_up", "road_scene", "auto"]
+SensitivityPreset = Literal["strict", "balanced", "sensitive"]
 
 
 class BoundingBox(BaseModel):
@@ -61,6 +62,8 @@ class DefectAnalysis(BaseModel):
     # --- additive, optional traceability fields ---
     source: Literal["model", "mock"] | None = Field(default=None, description="'mock' means NOT real model output")
     profile: InferenceProfile | None = None
+    sensitivity: SensitivityPreset | None = None
+    auto_profile: dict[str, Any] | None = None
     confidence_basis: str | None = Field(
         default=None, description="How confidence_score was derived (max_detection_confidence | not_available | mock)"
     )

@@ -22,7 +22,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from backend.core.config import REPO_ROOT, settings
 from backend.db.session import get_async_db
 from backend.models.prediction import Prediction
-from backend.schemas.prediction import InferenceProfile, PredictionResponse
+from backend.schemas.prediction import InferenceProfile, SensitivityPreset, PredictionResponse
 from backend.services.ai_inference import (
     AIInferenceService,
     get_ai_inference_service,
@@ -35,7 +35,12 @@ images_router = APIRouter(prefix="/images", tags=["Images"])
 
 PROFILE_DESCRIPTION = (
     "'close_up' = close-up pavement/concrete surface (U-Net crack mask + measurements); "
-    "'road_scene' = dashcam-style road image (RDD2022 D00/D10/D20/D40 boxes)."
+    "'road_scene' = dashcam-style road image (RDD2022 D00/D10/D20/D40 boxes); "
+    "'auto' = auto-detect road_scene vs close_up from scene geometry."
+)
+SENSITIVITY_DESCRIPTION = (
+    "Detection sensitivity preset: 'strict' (fewer false positives), "
+    "'balanced' (default validated thresholds), or 'sensitive' (fainter cracks/potholes)."
 )
 
 
@@ -516,6 +521,8 @@ def _serialize_analysis(pred: Prediction) -> dict[str, Any]:
         "predictionId": pred.id,
         "assetId": pred.asset_id,
         "profile": profile,
+        "sensitivity": details.get("sensitivity") or raw_inf.get("sensitivity") or "balanced",
+        "autoProfile": details.get("auto_profile") or raw_inf.get("auto_profile"),
         "sample": False,
         "modelVersion": details.get("model_version") or f"InfraScan ({profile})",
         "images": {
@@ -606,6 +613,7 @@ async def process_and_store_image(
     ai_service: AIInferenceService,
     profile: str = "close_up",
     mm_per_px: float | None = None,
+    sensitivity: str = "balanced",
 ) -> tuple[Prediction, str]:
     # 1. Filename validation
     if not file.filename:
@@ -681,6 +689,7 @@ async def process_and_store_image(
             artifact_stem=stem,
             mm_per_px=mm_per_px,
             calibration_source="manual" if mm_per_px else None,
+            sensitivity=sensitivity,
         )
     except HTTPException:
         raise
@@ -721,11 +730,13 @@ async def process_and_store_image(
     )
     use_classifier_cam = "HAIRLINE_CRACK_CLASSIFIER_FALLBACK" in all_warnings
 
+    resolved_profile = details_dict.get("profile") or ("close_up" if profile == "auto" else profile)
+
     # Generate preprocessed image + Grad-CAM (best-effort; never blocks persistence)
     extra_visuals = _save_extra_visuals(
         image_bytes=image_bytes,
         content_type=file.content_type,
-        profile=profile,
+        profile=resolved_profile,
         upload_dir=upload_dir,
         stem=stem,
         ai_service=ai_service,
@@ -736,7 +747,8 @@ async def process_and_store_image(
 
     enriched_details = dict(details_dict)
     enriched_details["visuals"] = visuals
-    enriched_details.setdefault("profile", profile)
+    enriched_details["profile"] = resolved_profile
+    enriched_details.setdefault("sensitivity", sensitivity)
 
     # 8. Persist record (predicted_failure_date stays NULL: no validated model produces it)
     prediction_record = Prediction(
@@ -776,6 +788,7 @@ async def analyze_infrastructure_image(
     file: UploadFile = File(..., description="Uploaded infrastructure inspection image"),
     profile: InferenceProfile = Form("close_up", description=PROFILE_DESCRIPTION),
     mm_per_px: float | None = Form(None, gt=0, description="Optional manual scale (mm per pixel)"),
+    sensitivity: SensitivityPreset = Form("balanced", description=SENSITIVITY_DESCRIPTION),
     db: AsyncSession = Depends(get_async_db),
     ai_service: AIInferenceService = Depends(get_ai_inference_service),
 ) -> Prediction:
@@ -788,6 +801,7 @@ async def analyze_infrastructure_image(
         ai_service=ai_service,
         profile=profile,
         mm_per_px=mm_per_px,
+            sensitivity=sensitivity,
     )
     return prediction_record
 
@@ -807,6 +821,7 @@ async def upload_frontend_images(
     notes: str | None = Form(None),
     profile: InferenceProfile = Form("close_up", description=PROFILE_DESCRIPTION),
     mm_per_px: float | None = Form(None, gt=0, description="Optional manual scale (mm per pixel)"),
+    sensitivity: SensitivityPreset = Form("balanced", description=SENSITIVITY_DESCRIPTION),
     db: AsyncSession = Depends(get_async_db),
     ai_service: AIInferenceService = Depends(get_ai_inference_service),
 ) -> dict[str, Any]:
@@ -838,6 +853,7 @@ async def upload_frontend_images(
             ai_service=ai_service,
             profile=profile,
             mm_per_px=mm_per_px,
+            sensitivity=sensitivity,
         )
 
         saved_images.append({

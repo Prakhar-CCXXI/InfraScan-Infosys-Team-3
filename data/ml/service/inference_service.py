@@ -29,7 +29,7 @@ import re
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cv2
@@ -54,7 +54,12 @@ RDD_CLASSES = ["D00", "D10", "D20", "D40"]
 ROAD_SCHEMA_VERSION = "infrascan-roadscene-0.1"
 # Peak of the all-class F1 curve (F1 = 0.38) read from the detector's BoxF1_curve.png (team report: validation split; per class: D20 ~0.33, D40 and D00 ~0.21, D10 unreliable).
 RDD_CONF_VALIDATED = 0.233
-PROFILES = ("close_up", "road_scene")
+PROFILES = ("close_up", "road_scene", "auto")
+SENSITIVITY_PRESETS = {
+    "strict":    {"t_in": 0.40, "t_out": 0.55, "yolo_conf": 0.35, "unet_thr": 0.50, "rdd_conf": 0.35},
+    "balanced":  {"t_in": 0.30, "t_out": 0.45, "yolo_conf": 0.22, "unet_thr": 0.40, "rdd_conf": RDD_CONF_VALIDATED},
+    "sensitive": {"t_in": 0.22, "t_out": 0.35, "yolo_conf": 0.15, "unet_thr": 0.32, "rdd_conf": 0.16},
+}
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -158,6 +163,92 @@ def _remeasure_mask(mask, old: dict) -> dict:
     new = dict(old)
     new.update({k: v for k, v in vals.items() if k in old})
     return new
+def detect_scene_profile(bgr: np.ndarray) -> dict:
+    """Fast (<10 ms) OpenCV heuristic separating wide road scenes from close-up concrete/asphalt surfaces."""
+    h, w = bgr.shape[:2]
+    scale = min(1.0, 320.0 / float(max(h, w, 1)))
+    small = cv2.resize(bgr, (max(32, int(w * scale)), max(32, int(h * scale))), interpolation=cv2.INTER_AREA)
+    sh, sw = small.shape[:2]
+
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
+
+    top_end = max(1, int(sh * 0.35))
+    bot_start = min(sh - 1, int(sh * 0.60))
+
+    top_bgr, bot_bgr = small[:top_end], small[bot_start:]
+    top_hsv, bot_hsv = hsv[:top_end], hsv[bot_start:]
+    top_lab, bot_lab = lab[:top_end], lab[bot_start:]
+
+    # 1. Sky/horizon luminance drop (top brighter than bottom road surface; uniform walls have small delta)
+    top_v = float(top_hsv[:, :, 2].mean())
+    bot_v = float(bot_hsv[:, :, 2].mean())
+    v_drop = top_v - bot_v
+
+    # 2. Top vs. bottom material color difference in LAB space
+    lab_diff = float(np.linalg.norm(top_lab.mean(axis=(0, 1)) - bot_lab.mean(axis=(0, 1))))
+
+    # 3. Blue-sky cue concentrated in upper frame (B > R + 12 and bright)
+    top_blue = float(((top_bgr[:, :, 0].astype(np.int16) - top_bgr[:, :, 2].astype(np.int16) > 12) & (top_hsv[:, :, 2] > 115)).mean())
+    bot_blue = float(((bot_bgr[:, :, 0].astype(np.int16) - bot_bgr[:, :, 2].astype(np.int16) > 12) & (bot_hsv[:, :, 2] > 115)).mean())
+    blue_sky_diff = max(0.0, top_blue - bot_blue)
+
+    # 4. Roadside saturation cue (foliage, signs, vehicles in upper 60% vs. grey concrete/asphalt)
+    upper_hsv = hsv[:max(1, int(sh * 0.60))]
+    high_sat_ratio = float(((upper_hsv[:, :, 1] > 65) & (upper_hsv[:, :, 2] > 45)).mean())
+
+    # 5. Mild landscape aspect-ratio tie-breaker
+    aspect = float(w) / float(max(h, 1))
+
+    score = 0.0
+    reasons = []
+    if v_drop >= 30.0:
+        score += 0.35
+        reasons.append(f"bright upper horizon (+{v_drop:.0f} brightness vs road)")
+    elif v_drop >= 18.0:
+        score += 0.15
+
+    if lab_diff >= 24.0:
+        score += 0.25
+        reasons.append(f"distinct upper/lower scene regions (LAB delta {lab_diff:.0f})")
+    elif lab_diff >= 15.0:
+        score += 0.10
+
+    if blue_sky_diff >= 0.08:
+        score += 0.30
+        reasons.append(f"sky signature in upper frame ({blue_sky_diff * 100:.0f}%)")
+
+    if high_sat_ratio >= 0.12:
+        score += 0.30
+        reasons.append(f"roadside color variance ({high_sat_ratio * 100:.0f}% saturated pixels)")
+    elif high_sat_ratio >= 0.06:
+        score += 0.15
+
+    if aspect >= 1.35:
+        score += 0.10
+
+    score = round(min(1.0, score), 3)
+    resolved = "road_scene" if score >= 0.50 else "close_up"
+    reason = (
+        "Auto-selected road_scene: " + "; ".join(reasons)
+        if resolved == "road_scene" and reasons
+        else "Auto-selected close_up: uniform surface texture/lighting without road horizon cues"
+    )
+    return {
+        "requested": "auto",
+        "resolved": resolved,
+        "score": score,
+        "reason": reason,
+        "signals": {
+            "v_drop": round(v_drop, 2),
+            "lab_diff": round(lab_diff, 2),
+            "blue_sky_diff": round(blue_sky_diff, 4),
+            "high_sat_ratio": round(high_sat_ratio, 4),
+            "aspect_ratio": round(aspect, 2),
+        },
+    }
+
+
 class InferenceService:
     def __init__(self, cfg: ServiceConfig):
         self.cfg, self._lock = cfg, threading.Lock()
@@ -226,29 +317,53 @@ class InferenceService:
 
     # ---------------- public API ----------------
     def analyze(self, raw: bytes, content_type: str | None = None, profile: str = "close_up", *, mm_per_px=None, calibration_source=None,
-                classify: bool = False, return_overlay: bool = True) -> AnalysisOutput:
+                classify: bool = False, return_overlay: bool = True, sensitivity: str = "balanced") -> AnalysisOutput:
         if profile not in PROFILES:
             raise ServiceError("INVALID_INPUT", f"profile must be one of {PROFILES}", 400)
+        if sensitivity not in SENSITIVITY_PRESETS:
+            raise ServiceError("INVALID_INPUT", f"sensitivity must be one of {tuple(SENSITIVITY_PRESETS)}", 400)
         if mm_per_px is not None and not calibration_source:
             raise ServiceError("INVALID_INPUT", "calibration_source is required when mm_per_px is given", 400)
         pre = pp.preprocess_image(raw, content_type)       # raises ImageValidationError
         meta = pre.to_dict()
+        auto_info = None
+        resolved_profile = profile
+        if profile == "auto":
+            auto_info = detect_scene_profile(pre.processed_bgr)
+            resolved_profile = auto_info["resolved"]
         try:
             with self._lock:                               # one inference at a time per process (GPU memory, model state)
-                if profile == "close_up":
-                    return self._closeup(pre.processed_bgr, meta, mm_per_px, calibration_source, classify, return_overlay)
-                return self._road(pre.processed_bgr, meta, return_overlay)
+                if resolved_profile == "close_up":
+                    ans = self._closeup(pre.processed_bgr, meta, mm_per_px, calibration_source, classify, return_overlay, sensitivity=sensitivity)
+                else:
+                    ans = self._road(pre.processed_bgr, meta, return_overlay, sensitivity=sensitivity)
+                ans.result["sensitivity"] = sensitivity
+                if auto_info is not None:
+                    ans.result["auto_profile"] = auto_info
+                return ans
         except (ServiceError, pp.ImageValidationError):
             raise
         except Exception as e:
             raise ServiceError("INFERENCE_FAILED", f"{type(e).__name__}: {e}", 500)
 
     # ---------------- close-up ----------------
-    def _closeup(self, bgr, meta, mm_per_px, calibration_source, classify, return_overlay):
-        pipe = self._ensure_closeup(); thr = self.cfg.unet_thr
+    def _closeup(self, bgr, meta, mm_per_px, calibration_source, classify, return_overlay, sensitivity: str = "balanced"):
+        pipe = self._ensure_closeup()
+        preset = SENSITIVITY_PRESETS.get(sensitivity, SENSITIVITY_PRESETS["balanced"])
+        thr = self.cfg.unet_thr if sensitivity == "balanced" else float(preset["unet_thr"])
         hybrid = self._hybrid_cfg is not None and getattr(pipe, "yolo", None) is not None
         if hybrid:
-            res, name, keys = pipe.predict(bgr, self._hybrid_cfg, measure=True), "hybrid_dual_threshold", ("unet", "yolo")
+            run_cfg = (
+                self._hybrid_cfg
+                if sensitivity == "balanced"
+                else replace(
+                    self._hybrid_cfg,
+                    t_in=float(preset["t_in"]),
+                    t_out=float(preset["t_out"]),
+                    yolo_conf=float(preset["yolo_conf"]),
+                )
+            )
+            res, name, keys = pipe.predict(bgr, run_cfg, measure=True), "hybrid_dual_threshold", ("unet", "yolo")
         else:
             res, name, keys = predict_unet_only(pipe, bgr, thr, measure=True), "unet_only", ("unet",)
 
@@ -345,18 +460,20 @@ class InferenceService:
         return dict(model_id=IDS["cls"], scope="image", probability=round(float(p.max()), 4), threshold=self.cfg.cls_thr, decision=bool(p.max() >= self.cfg.cls_thr))
 
     # ---------------- road scene ----------------
-    def _road(self, bgr, meta, return_overlay):
+    def _road(self, bgr, meta, return_overlay, sensitivity: str = "balanced"):
         m = self._ensure_rdd(); t0 = time.perf_counter(); H, W = bgr.shape[:2]
+        preset = SENSITIVITY_PRESETS.get(sensitivity, SENSITIVITY_PRESETS["balanced"])
+        rdd_conf = rdd_conf if sensitivity == "balanced" else float(preset["rdd_conf"])
         kw = dict(device=self.cfg.device) if self.cfg.device is not None else {}
-        r = m.predict(bgr, imgsz=640, conf=self.cfg.rdd_conf, verbose=False, **kw)[0]
+        r = m.predict(bgr, imgsz=640, conf=rdd_conf, verbose=False, **kw)[0]
         dets = []
         if r.boxes is not None and len(r.boxes):
             xyxy, cf, cl = r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy(), r.boxes.cls.cpu().numpy().astype(int)
             order = np.argsort(-cf)
             dets = [dict(id=i, box_xyxy=[round(float(max(0, v)), 1) for v in xyxy[j]], confidence=round(float(cf[j]), 4), **{"class": RDD_CLASSES[cl[j]]}, source="yolo") for i, j in enumerate(order)]
-        warn = (["NO_DETECTION"] if not dets else []) + [c for c in meta["quality_checks"]["flag_codes"] if c in ("LOW_LIGHT", "POSSIBLE_BLUR")] + (["UNVALIDATED_OPERATING_POINT"] if abs(self.cfg.rdd_conf - RDD_CONF_VALIDATED) > 1e-9 else [])
+        warn = (["NO_DETECTION"] if not dets else []) + [c for c in meta["quality_checks"]["flag_codes"] if c in ("LOW_LIGHT", "POSSIBLE_BLUR")] + (["UNVALIDATED_OPERATING_POINT"] if abs(rdd_conf - RDD_CONF_VALIDATED) > 1e-9 else [])
         severity = sev.assess(None, dets, dict(width=W, height=H), (["NO_YOLO_DETECTION"] if not dets else []) + [w for w in warn if w in ("LOW_LIGHT", "POSSIBLE_BLUR")], self._sev_cfg)
-        out = dict(status="ok", schema_version=ROAD_SCHEMA_VERSION, profile="road_scene", pipeline=dict(name="rdd2022_detector", config=dict(conf=self.cfg.rdd_conf, imgsz=640)),
+        out = dict(status="ok", schema_version=ROAD_SCHEMA_VERSION, profile="road_scene", pipeline=dict(name="rdd2022_detector", config=dict(conf=rdd_conf, imgsz=640)),
                    models=[self._ref("rdd")], coordinate_frame=dict(width=W, height=H, origin="top-left, x right, y down", resize_scale_to_original=meta["resize_scale"]),
                    detections=dets, class_counts={c: sum(d["class"] == c for d in dets) for c in RDD_CLASSES}, severity=severity, warnings=warn,
                    timing_ms=dict(total_ms=round(1000 * (time.perf_counter() - t0), 2)), disclaimer=DISCLAIMER)

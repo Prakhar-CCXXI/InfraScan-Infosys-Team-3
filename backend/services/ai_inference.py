@@ -330,6 +330,7 @@ class AIInferenceService:
         artifact_stem: str | None = None,
         mm_per_px: float | None = None,
         calibration_source: str | None = None,
+        sensitivity: str = "balanced",
     ) -> AIInferenceOutput:
         profile = profile or settings.DEFAULT_INFERENCE_PROFILE
         try:
@@ -341,6 +342,7 @@ class AIInferenceService:
                 artifact_stem,
                 mm_per_px,
                 calibration_source,
+                sensitivity,
             )
         except Exception as exc:
             if settings.ALLOW_MOCK_INFERENCE and _is_unavailable(exc):
@@ -357,6 +359,7 @@ class AIInferenceService:
         artifact_stem,
         mm_per_px=None,
         calibration_source=None,
+        sensitivity="balanced",
     ) -> AIInferenceOutput:
         svc = self._get_service()
         out = svc.analyze(
@@ -365,8 +368,9 @@ class AIInferenceService:
             profile=profile,
             mm_per_px=mm_per_px,
             calibration_source=calibration_source,
+            sensitivity=sensitivity,
         )
-        return self._adapt(out, profile, artifact_stem)
+        return self._adapt(out, out.profile, artifact_stem)
     def _adapt(self, out, profile: str, stem: str | None) -> AIInferenceOutput:
         raw: dict = out.result
         inv = _inv_scale(raw)
@@ -409,7 +413,7 @@ class AIInferenceService:
                        else "No cracks segmented in the image.")
 
         details = {
-            "source": "model", "profile": profile, "total_defects": len(defects), "severity_level": severity,
+            "source": "model", "profile": profile, "sensitivity": raw.get("sensitivity", "balanced"), "auto_profile": raw.get("auto_profile"), "total_defects": len(defects), "severity_level": severity,
             "crack_density_percentage": density, "defects": defects, "summary": summary,
             "confidence_basis": basis, "class_counts": raw.get("class_counts"), "measurements": raw.get("measurements"),
             "warnings": list(raw.get("warnings", [])), "models": raw.get("models"),

@@ -20,7 +20,8 @@ export default function Upload() {
     assetId: '',
     date: new Date().toISOString().split('T')[0],
     inspector: 'R. Kumar',
-    profile: 'close_up',
+    profile: 'auto',
+    sensitivity: 'balanced',
     mm_per_px: '',
     notes: '',
   });
@@ -217,8 +218,21 @@ export default function Upload() {
                 value={f.profile}
                 onChange={(e) => setF({ ...f, profile: e.target.value })}
               >
+                <option value="auto">Auto-detect (automatically picks Road Scene vs. Close-up)</option>
                 <option value="close_up">Close-up crack surface (U-Net + Grad-CAM + geometry)</option>
                 <option value="road_scene">Road scene / dashcam (YOLO11s RDD2022 boxes)</option>
+              </select>
+            </Field>
+
+            <Field label="Detection sensitivity">
+              <select
+                className="input"
+                value={f.sensitivity}
+                onChange={(e) => setF({ ...f, sensitivity: e.target.value })}
+              >
+                <option value="strict">Strict (fewer false positives on stained/noisy walls)</option>
+                <option value="balanced">Balanced (recommended ? validated default thresholds)</option>
+                <option value="sensitive">Sensitive (catches fainter hairline cracks &amp; potholes)</option>
               </select>
             </Field>
 
@@ -329,7 +343,18 @@ export default function Upload() {
               <div className="p-3 bg-slate-50 rounded border">
                 <p className="text-xs text-slate-500">Database Record ID</p>
                 <p className="text-lg font-bold text-ink">Prediction #{prediction.id}</p>
-                <p className="text-xs text-slate-600 mt-1">Asset ID: {prediction.asset_id}</p>
+                <p className="text-xs text-slate-600 mt-1">
+                  Asset ID: {prediction.asset_id}
+                  {prediction.defect_details?.profile && (
+                    <> ? Profile: <b>{prediction.defect_details.profile}</b></>
+                  )}
+                  {prediction.defect_details?.auto_profile && (
+                    <> (auto-detected)</>
+                  )}
+                  {prediction.defect_details?.sensitivity && (
+                    <> ? Sensitivity: <b>{prediction.defect_details.sensitivity}</b></>
+                  )}
+                </p>
               </div>
 
               <div className="p-3 bg-slate-50 rounded border">
