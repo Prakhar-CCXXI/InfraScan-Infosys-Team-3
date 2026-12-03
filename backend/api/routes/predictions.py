@@ -1026,25 +1026,37 @@ async def get_prediction_analysis(
 
 
 class ReviewUpdate(BaseModel):
-    status: Literal["confirmed", "review_requested"]
+    status: Literal["confirmed", "review_requested", "amended", "rejected"]
     notes: str | None = Field(None, max_length=2000)
+    reviewer: str | None = Field(None, max_length=120)
+    final_priority: Literal[
+        "URGENT_REVIEW",
+        "PRIORITY_MAINTENANCE",
+        "SCHEDULED_MAINTENANCE",
+        "ROUTINE_MONITORING",
+        "NO_ACTION",
+    ] | None = None
 
 
 REVIEW_LABELS = {
     "confirmed": "Confirmed by engineer",
     "review_requested": "Engineering review requested",
+    "amended": "Amended by engineer",
+    "rejected": "Rejected by engineer",
 }
 
 
 @router.patch(
     "/{prediction_id}/review",
-    summary="Persist the engineer review status for a prediction (stored in defect_details JSON)",
+    summary="Persist the engineer review status and cryptographic sign-off for a prediction",
 )
 async def update_review_status(
     prediction_id: int,
     body: ReviewUpdate,
     db: AsyncSession = Depends(get_async_db),
 ) -> dict[str, Any]:
+    from backend.services.inspection_report_pdf import evidence_hash, record_from_orm
+
     result = await db.execute(select(Prediction).where(Prediction.id == prediction_id))
     pred = result.scalar_one_or_none()
     if pred is None:
@@ -1052,14 +1064,48 @@ async def update_review_status(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Prediction with ID {prediction_id} not found.",
         )
+    now_iso = datetime.now().isoformat(timespec="seconds")
     details = dict(pred.defect_details or {})
     details["review_status"] = REVIEW_LABELS[body.status]
     details["review_notes"] = body.notes
-    details["review_updated_at"] = datetime.now().isoformat(timespec="seconds")
+    details["review_updated_at"] = now_iso
+    pred.defect_details = details
+
+    rep = details.get("engineering_report") or {}
+    model_priority = str(rep.get("priority") or "ROUTINE_MONITORING").upper()
+
+    if body.status == "rejected":
+        ver_status = "REJECTED"
+        final_prio = "NO_ACTION"
+    elif body.status == "review_requested":
+        ver_status = "PENDING"
+        final_prio = body.final_priority or model_priority
+    elif body.status == "amended" or (body.final_priority and body.final_priority != model_priority):
+        ver_status = "AMENDED"
+        final_prio = body.final_priority or model_priority
+    else:
+        ver_status = "CONFIRMED"
+        final_prio = body.final_priority or model_priority
+
+    eh = evidence_hash(record_from_orm(pred))
+    verification = {
+        "status": ver_status,
+        "reviewer": (body.reviewer or details.get("inspector_name") or "Site Engineer").strip(),
+        "reviewed_at": now_iso,
+        "final_priority": final_prio,
+        "evidence_hash": eh,
+        "notes": body.notes,
+    }
+    details["engineer_verification"] = verification
     pred.defect_details = details
     flag_modified(pred, "defect_details")
     await db.commit()
-    return {"predictionId": pred.id, "reviewStatus": details["review_status"], "notes": body.notes}
+    return {
+        "predictionId": pred.id,
+        "reviewStatus": details["review_status"],
+        "notes": body.notes,
+        "engineerVerification": verification,
+    }
 
 
 @router.get(
