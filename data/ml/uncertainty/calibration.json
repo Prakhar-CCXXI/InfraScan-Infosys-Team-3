@@ -1,0 +1,62 @@
+{
+  "temperature": 1.3249296092226892,
+  "calibrated": true,
+  "tau": 0.459,
+  "high_uncertainty": 0.6323099999999999,
+  "ambiguous_lo": 0.2,
+  "ambiguous_hi": 0.7,
+  "w_ambiguous": 0.5,
+  "w_entropy": 0.5,
+  "support_frac": 0.001,
+  "presets": {
+    "strict": {
+      "alpha": 0.3,
+      "unet_thr": 0.82,
+      "t_out": 0.82,
+      "t_in_cap": 0.82,
+      "cal_risk": 0.2928,
+      "cal_images": 174,
+      "alpha_reachable": true
+    },
+    "balanced": {
+      "alpha": 0.2,
+      "unet_thr": 0.56,
+      "t_out": 0.56,
+      "t_in_cap": 0.56,
+      "cal_risk": 0.1948,
+      "cal_images": 174,
+      "alpha_reachable": true
+    },
+    "sensitive": {
+      "alpha": 0.1,
+      "unet_thr": 0.12,
+      "t_out": 0.12,
+      "t_in_cap": 0.12,
+      "cal_risk": 0.093,
+      "cal_images": 174,
+      "alpha_reachable": true
+    }
+  },
+  "metadata": {
+    "n_images": 348,
+    "n_cal": 174,
+    "n_test": 174,
+    "temperature": 1.32493,
+    "nll_before": 0.05882,
+    "nll_after": 0.05478,
+    "ece_before": 0.0129,
+    "ece_after": 0.01158,
+    "tau": 0.459,
+    "escalation_pct_test": 19.54023,
+    "error_auroc": 0.85162,
+    "spearman_u_vs_1_minus_dice": 0.73178,
+    "fail_dice_threshold": 0.6,
+    "dice_base": 0.76322,
+    "dice_tta_all": 0.76988,
+    "dice_selective_tta": 0.76773,
+    "dice_gain_on_escalated": 0.02309,
+    "latency_base_ms": 1681.95144,
+    "latency_tta_extra_ms_if_escalated": 3367.70043,
+    "latency_mean_selective_ms": 2340.00784
+  }
+}
