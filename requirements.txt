@@ -28,3 +28,4 @@ segmentation-models-pytorch>=0.3.3
 opencv-python-headless>=4.9.0
 scipy>=1.12.0
 scikit-image>=0.22.0
+fpdf2==2.9.0

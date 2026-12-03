@@ -133,7 +133,11 @@ app.include_router(images_router)
 
 # Phase 3 AI Inference & Predictions Router
 app.include_router(predictions_router, prefix=settings.API_PREFIX)
+from backend.api.routes import reports_notifications
+app.include_router(reports_notifications.router)
 app.include_router(predictions_router)
+from backend.api.routes import inspection_intel
+app.include_router(inspection_intel.router)
 
 
 @app.get("/", tags=["Root"])

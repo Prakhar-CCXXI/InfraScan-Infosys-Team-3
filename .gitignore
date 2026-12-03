@@ -34,3 +34,5 @@ data/cam_out_sdnet/
 
 # Generated ONNX inference exports (recreate via data/ml/scripts/export_and_benchmark_onnx.py)
 *.onnx
+infrascan_local.db
+pyrightconfig.json

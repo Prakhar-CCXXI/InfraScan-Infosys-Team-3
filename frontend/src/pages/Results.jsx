@@ -5,6 +5,7 @@ import { useAsync } from '../hooks/useAsync.js';
 import { api, mediaUrl } from '../services/api.js';
 import { Card, Loading, ErrorBox, PageHead, Badge, DemoTag, EngineerNotice } from '../components/ui.jsx';
 import CrackSvg from '../components/CrackSvg.jsx';
+import MlInsightsPanel from '../components/MlInsightsPanel.jsx';
 import { SEV_CLS, PRI_CLS } from '../utils/helpers.js';
 
 export default function Results() {
@@ -278,6 +279,7 @@ export default function Results() {
               })}
             </div>
           </div>
+                  <MlInsightsPanel data={data} onZoom={setZoomed} />
         </div>
 
         {/* RIGHT: Inspector Summary & Actions Rail */}

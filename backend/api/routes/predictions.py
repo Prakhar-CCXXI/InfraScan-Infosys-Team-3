@@ -527,6 +527,7 @@ def _serialize_analysis(pred: Prediction) -> dict[str, Any]:
         "progression": details.get("progression"),
         "uncertainty": details.get("uncertainty") or raw_inf.get("uncertainty"),
         "engineering_report": details.get("engineering_report"),
+        "image_quality": details.get("image_quality"),
         "sample": False,
         "modelVersion": details.get("model_version") or f"InfraScan ({profile})",
         "images": {
@@ -808,6 +809,21 @@ async def process_and_store_image(
                     prog_failure_date = _coerce_failure_date(iso)
         except Exception:
             logger.warning("Progression step failed; saving prediction without it", exc_info=True)
+
+    # 7b. Image Quality Assessment (Laplacian blur + low-light luminance)
+    try:
+        from backend.services.image_quality import assess_image_quality
+
+        iq = assess_image_quality(destination_path)
+        enriched_details["image_quality"] = iq
+        if iq.get("warnings"):
+            existing_w = list(enriched_details.get("warnings") or [])
+            for w_code in iq["warnings"]:
+                if w_code not in existing_w:
+                    existing_w.append(w_code)
+            enriched_details["warnings"] = existing_w
+    except Exception:
+        logger.warning("Image quality assessment failed", exc_info=True)
 
     # 7c. Deterministic Standards Rule Engine (sees CV + Option B uncertainty + Option A progression)
     rule_recommended_action = inference_output.recommended_action
