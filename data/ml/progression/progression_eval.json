@@ -1,0 +1,50 @@
+{
+  "source": "uploads",
+  "n_pairs": 20,
+  "seed": 42,
+  "null_change": {
+    "n": 20,
+    "registration_success_pct": 95.0,
+    "sift_share_pct": 100.0,
+    "mean_inliers": 494.05263157894734,
+    "false_growth_pct": 0.0,
+    "mean_new_length_pct_of_prev": 0.29141131188791575,
+    "mean_width_ratio": 1.0019526315789473,
+    "mean_latency_ms": 413.7564600096084
+  },
+  "known_growth": {
+    "n": 14,
+    "registered": 14,
+    "growth_length_mae_px": 11.928571428571429,
+    "growth_length_rel_error_pct": 8.812547886209046,
+    "median_rel_error_pct": 7.991803278688525,
+    "mean_latency_ms": 601.1855214351921
+  },
+  "known_widening": {
+    "n": 20,
+    "registered": 19,
+    "ratio_evaluated": 19,
+    "ratio_unavailable": 0,
+    "widening_ratio_error_pct": 1.2672597881310066
+  },
+  "forecaster": {
+    "4_visits": {
+      "trials": 300,
+      "forecast_ok_pct": 99.33333333333333,
+      "crossing_date_mae_days": 150.47495541871936,
+      "median_abs_err_days": 61.67748711837703,
+      "interval_coverage_pct": 97.98657718120806,
+      "bounded_interval_pct": 74.16107382550335,
+      "median_bounded_width_days": 515.0999999999999
+    },
+    "5_visits": {
+      "trials": 300,
+      "forecast_ok_pct": 99.0,
+      "crossing_date_mae_days": 99.54012612126883,
+      "median_abs_err_days": 45.86812123289715,
+      "interval_coverage_pct": 98.31649831649831,
+      "bounded_interval_pct": 89.22558922558923,
+      "median_bounded_width_days": 351.6
+    }
+  }
+}

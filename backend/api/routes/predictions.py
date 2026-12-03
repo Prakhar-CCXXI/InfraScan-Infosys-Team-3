@@ -523,6 +523,7 @@ def _serialize_analysis(pred: Prediction) -> dict[str, Any]:
         "profile": profile,
         "sensitivity": details.get("sensitivity") or raw_inf.get("sensitivity") or "balanced",
         "autoProfile": details.get("auto_profile") or raw_inf.get("auto_profile"),
+        "progression": details.get("progression"),
         "sample": False,
         "modelVersion": details.get("model_version") or f"InfraScan ({profile})",
         "images": {
@@ -604,6 +605,18 @@ def parse_asset_id(raw_val: Any) -> int:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid asset identifier '{raw_val}'. Expected positive integer or 'INF-XXX'.",
         ) from exc
+
+
+def _coerce_failure_date(iso: str):
+    """Adapt ISO date/datetime string to Prediction.predicted_failure_date column type."""
+    from sqlalchemy import Date, DateTime
+    col_type = Prediction.__table__.c.predicted_failure_date.type
+    dt = datetime.fromisoformat(iso)
+    if isinstance(col_type, DateTime):
+        return dt
+    if isinstance(col_type, Date):
+        return dt.date()
+    return iso
 
 
 async def process_and_store_image(
@@ -750,12 +763,55 @@ async def process_and_store_image(
     enriched_details["profile"] = resolved_profile
     enriched_details.setdefault("sensitivity", sensitivity)
 
-    # 8. Persist record (predicted_failure_date stays NULL: no validated model produces it)
+    # 7b. Multi-visit progression (close_up only; fail-safe so it never blocks saving)
+    prog_failure_date = inference_output.predicted_failure_date
+    if resolved_profile == "close_up" and asset_id:
+        try:
+            import asyncio
+            from sqlalchemy import select as sa_select
+            from data.ml.progression.progression_service import (
+                compute_progression,
+                progression_enabled,
+                visits_from_rows,
+            )
+
+            if progression_enabled():
+                prior_rows = (
+                    await db.execute(
+                        sa_select(Prediction)
+                        .where(Prediction.asset_id == asset_id)
+                        .order_by(Prediction.created_at.asc())
+                    )
+                ).scalars().all()
+                curr_mask_path = (
+                    upload_dir / Path(visuals["mask"]).name
+                    if visuals.get("mask")
+                    else upload_dir / f"{stem}_mask.png"
+                )
+                prog = await asyncio.to_thread(
+                    compute_progression,
+                    prior_visits=visits_from_rows(prior_rows),
+                    curr_image_path=destination_path,
+                    curr_mask_path=curr_mask_path,
+                    stem=stem,
+                    curr_measurements=enriched_details.get("measurements") or {},
+                    curr_mm_per_px=mm_per_px,
+                    upload_dir=upload_dir,
+                )
+                enriched_details["progression"] = prog["progression"]
+                visuals.update(prog.get("visuals") or {})
+                iso = prog.get("predicted_failure_date")
+                if iso:
+                    prog_failure_date = _coerce_failure_date(iso)
+        except Exception:
+            logger.warning("Progression step failed; saving prediction without it", exc_info=True)
+
+    # 8. Persist record
     prediction_record = Prediction(
         asset_id=asset_id,
         image_path=str(destination_path),
         image_filename=unique_filename,
-        predicted_failure_date=inference_output.predicted_failure_date,
+        predicted_failure_date=prog_failure_date,
         confidence_score=inference_output.confidence_score,
         recommended_action=inference_output.recommended_action,
         severity_level=inference_output.severity_level,
