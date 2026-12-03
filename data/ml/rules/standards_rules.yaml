@@ -1,0 +1,251 @@
+# InfraScan visual-screening rules (deterministic; no LLM).
+# ALL clause identifiers and thresholds are PARAPHRASED PLACEHOLDERS written for visual screening.
+# They were not checked against the licensed documents: verify every citation_id before relying on it.
+# Template digits may only come from {placeholders} or from numbers in a rule's own `when`
+# (the verifier rejects any other number).
+version: 1
+rules_version: "2026.12-draft"
+disclaimer: "Visual screening only; cannot determine structural cause."
+standards_notice: "Standard references are indicative placeholders and must be verified against the licensed documents."
+
+ranks:
+  0: {label: NO_ACTION,             action_code: NO_ACTION_ROUTINE_INSPECTION}
+  1: {label: ROUTINE_MONITORING,    action_code: MONITOR_AT_ROUTINE_INSPECTION}
+  2: {label: SCHEDULED_MAINTENANCE, action_code: SCHEDULE_MAINTENANCE}
+  3: {label: PRIORITY_MAINTENANCE,  action_code: PRIORITY_REPAIR_PLANNING}
+  4: {label: URGENT_REVIEW,         action_code: URGENT_ENGINEER_REVIEW}
+
+rules:
+  # ------------------------------------------------------------ close_up: presence
+  - id: CU-PRES-FALLBACK
+    kind: base
+    group: close_up_presence
+    citation_id: INFRASCAN-SCREEN-2
+    clause_status: internal_heuristic
+    when: {profile: {eq: close_up}, has_crack: {eq: false}, fallback_flag: {eq: true}}
+    action_code: FIELD_VERIFY_HAIRLINE_INDICATION
+    rank: 1
+    short: "Unconfirmed hairline indication from the tile classifier; verify on site."
+    summary: "No crack mask geometry is available, but the hairline tile classifier flagged a possible crack. Treat it as an unconfirmed indication and verify on site."
+  - id: CU-PRES-NONE
+    kind: base
+    group: close_up_presence
+    citation_id: INFRASCAN-SCREEN-1
+    clause_status: internal_heuristic
+    when: {profile: {eq: close_up}, has_crack: {eq: false}}
+    action_code: NO_ACTION_ROUTINE_INSPECTION
+    rank: 0
+    short: "No crack detected at screening level; continue routine inspection."
+    summary: "No crack was detected at screening level. Continue the routine inspection cycle; absence of detection does not exclude hairline cracking."
+
+  # ------------------------------------------------- close_up: calibrated width tiers
+  - id: CU-CAL-1
+    kind: base
+    group: close_up_width
+    citation_id: ACI-224R-T4.1
+    clause_status: placeholder_verify
+    when: {profile: {eq: close_up}, scale_status: {eq: calibrated}, has_crack: {eq: true}, max_width_mm: {lt: 0.15}}
+    action_code: MONITOR_HAIRLINE_CRACK
+    rank: 1
+    short: "Hairline-width crack ({max_width_mm} mm); record and monitor."
+    summary: "Maximum crack width of {max_width_mm} mm is below 0.15 mm, a hairline width at screening level. Record the location and re-inspect at the next routine cycle."
+  - id: CU-CAL-2
+    kind: base
+    group: close_up_width
+    citation_id: ACI-224R-T4.1
+    clause_status: placeholder_verify
+    when: {profile: {eq: close_up}, scale_status: {eq: calibrated}, has_crack: {eq: true}, max_width_mm: {gte: 0.15, lt: 0.30}}
+    action_code: SEAL_AND_MONITOR
+    rank: 2
+    short: "Crack width {max_width_mm} mm; seal and monitor."
+    summary: "Maximum crack width of {max_width_mm} mm falls in the 0.15 to 0.30 mm band, commonly treated as a serviceability watch range in aggressive exposure. Schedule crack sealing and re-inspection, and confirm the exposure condition on site."
+  - id: CU-CAL-3
+    kind: base
+    group: close_up_width
+    citation_id: ACI-224R-T4.1
+    clause_status: placeholder_verify
+    when: {profile: {eq: close_up}, scale_status: {eq: calibrated}, has_crack: {eq: true}, max_width_mm: {gte: 0.30, lte: 0.40}}
+    action_code: PLAN_REPAIR_ASSESSMENT
+    rank: 3
+    short: "Crack width {max_width_mm} mm; plan an engineer-led repair assessment."
+    summary: "Maximum crack width of {max_width_mm} mm falls in the 0.30 to 0.40 mm band, close to the upper tolerable width commonly cited for mild exposure. Plan an engineer-led repair assessment and track the width with a crack gauge."
+  - id: CU-CAL-4
+    kind: base
+    group: close_up_width
+    citation_id: ACI-224R-T4.1
+    clause_status: placeholder_verify
+    when: {profile: {eq: close_up}, scale_status: {eq: calibrated}, has_crack: {eq: true}, max_width_mm: {gt: 0.40}}
+    action_code: ENGINEER_EVALUATION_REPAIR
+    rank: 3
+    engineer_review: true
+    short: "Crack width {max_width_mm} mm exceeds 0.40 mm; engineer evaluation."
+    summary: "Maximum crack width of {max_width_mm} mm exceeds 0.40 mm, above the upper tolerable width commonly cited for mild exposure. An engineer evaluation and repair-method selection are recommended."
+
+  # ------------------------------------------ close_up: uncalibrated qualitative tiers
+  - id: CU-QUAL-3
+    kind: base
+    group: close_up_qual
+    citation_id: INFRASCAN-QUAL-1
+    clause_status: internal_heuristic
+    when: {profile: {eq: close_up}, scale_status: {eq: uncalibrated}, has_crack: {eq: true}}
+    any_of: [{crack_density_percent: {gte: 2.0}}, {n_branch_points: {gte: 7}}]
+    action_code: PLAN_REPAIR_ASSESSMENT
+    rank: 3
+    short: "Extensive cracking (density {crack_density_percent} %, {n_branch_points} branch points); no scale, widths in pixels only."
+    summary: "No calibrated scale is available, so no millimetre widths are reported. Crack density of {crack_density_percent} % with {n_branch_points} branch points indicates extensive cracking at screening level. Plan an engineer-led assessment and supply a scale reference to obtain width-based tiers."
+  - id: CU-QUAL-2
+    kind: base
+    group: close_up_qual
+    citation_id: INFRASCAN-QUAL-1
+    clause_status: internal_heuristic
+    when: {profile: {eq: close_up}, scale_status: {eq: uncalibrated}, has_crack: {eq: true}}
+    any_of: [{crack_density_percent: {gte: 0.5}}, {n_branch_points: {gte: 3}}]
+    action_code: SEAL_AND_MONITOR
+    rank: 2
+    short: "Moderate cracking (density {crack_density_percent} %); no scale, widths in pixels only."
+    summary: "No calibrated scale is available, so no millimetre widths are reported. Crack density of {crack_density_percent} % with {n_branch_points} branch points indicates moderate cracking at screening level. Schedule a sealing assessment and supply a scale reference to obtain width-based tiers."
+  - id: CU-QUAL-1
+    kind: base
+    group: close_up_qual
+    citation_id: INFRASCAN-QUAL-1
+    clause_status: internal_heuristic
+    when: {profile: {eq: close_up}, scale_status: {eq: uncalibrated}, has_crack: {eq: true}}
+    action_code: MONITOR_LOW_EXTENT
+    rank: 1
+    short: "Limited cracking (density {crack_density_percent} %); no scale, widths in pixels only."
+    summary: "No calibrated scale is available, so no millimetre widths are reported. Crack density of {crack_density_percent} % indicates limited cracking at screening level. Monitor at the routine cycle and supply a scale reference to obtain width-based tiers."
+
+  # ------------------------------------------------------------------ road_scene
+  - id: RS-NONE
+    kind: base
+    group: road_presence
+    citation_id: INFRASCAN-SCREEN-1
+    clause_status: internal_heuristic
+    when: {profile: {eq: road_scene}, total_defects: {eq: 0}}
+    action_code: NO_ACTION_ROUTINE_INSPECTION
+    rank: 0
+    short: "No D00, D10, D20 or D40 defect detected in this frame; continue routine inspection."
+    summary: "No D00, D10, D20 or D40 defect was detected in this frame. Continue routine road inspection; absence of detection does not exclude defects outside the frame."
+  - id: RS-D40
+    kind: base
+    group: road_d40
+    citation_id: IRC-82-S6
+    clause_status: placeholder_verify
+    when: {profile: {eq: road_scene}, d40: {gt: 0}}
+    action_code: PATCH_POTHOLES
+    rank: 3
+    short: "{d40} pothole detection(s) (D40); schedule patching."
+    summary: "{d40} pothole detection(s) (D40). Schedule pothole patching under the bituminous maintenance practice; open potholes are a traffic-safety concern, so treat as a priority."
+  - id: RS-D20
+    kind: base
+    group: road_d20
+    citation_id: IRC-82-S7
+    clause_status: placeholder_verify
+    when: {profile: {eq: road_scene}, d20: {gt: 0}}
+    action_code: RESURFACE_OR_FULL_DEPTH_EVALUATION
+    rank: 3
+    short: "{d20} alligator-crack detection(s) (D20); evaluate full-depth repair or resurfacing."
+    summary: "{d20} alligator-crack detection(s) (D20). Evaluate full-depth patching or resurfacing; surface sealing alone is typically not adequate for interconnected cracking."
+  - id: RS-LIN
+    kind: base
+    group: road_linear
+    citation_id: IRC-82-S5
+    clause_status: placeholder_verify
+    when: {profile: {eq: road_scene}}
+    any_of: [{d00: {gt: 0}}, {d10: {gt: 0}}]
+    action_code: CRACK_SEALING
+    rank: 2
+    short: "Linear cracks (D00 {d00}, D10 {d10}); schedule crack sealing."
+    summary: "Longitudinal (D00) detections: {d00}; transverse (D10) detections: {d10}. Schedule crack sealing to limit water ingress and re-inspect after the next wet season."
+
+  # ------------------------------------------------------------- modifiers: road
+  - id: RS-MOD-COMBINED
+    kind: modifier
+    citation_id: IRC-82-S7
+    clause_status: placeholder_verify
+    when: {profile: {eq: road_scene}, d20: {gt: 0}, d40: {gt: 0}}
+    escalate: 1
+    escalation_group: combined_distress
+    flags: [combined_distress]
+    engineer_review: true
+    text: "Alligator cracking (D20) and potholes (D40) occur together in this frame; request an engineer evaluation of the pavement structure, since visual screening cannot establish cause."
+  - id: RS-MOD-MULTI-D40
+    kind: modifier
+    citation_id: IRC-82-S6
+    clause_status: placeholder_verify
+    when: {profile: {eq: road_scene}, d40: {gte: 3}}
+    escalate: 1
+    escalation_group: multi_pothole
+    flags: [multiple_potholes]
+    text: "Multiple potholes ({d40}) are present, so repair priority is raised."
+
+  # ------------------------------------------------------- modifier: model severity
+  - id: SEV-MOD-HIGH
+    kind: modifier
+    citation_id: INFRASCAN-SEV-1
+    clause_status: internal_heuristic
+    when: {severity_high: {eq: true}}
+    min_rank: 3
+    flags: [model_severity_high]
+    text: "The model severity label is high, so priority is not set below priority maintenance."
+
+  # ------------------------------------------------ modifiers: Option A (progression)
+  - id: PROG-EXC
+    kind: modifier
+    citation_id: INFRASCAN-PROG-1
+    clause_status: internal_heuristic
+    when: {profile: {eq: close_up}, forecast_status: {eq: threshold_exceeded}}
+    min_rank: 4
+    flags: [threshold_exceeded]
+    engineer_review: true
+    text: "Trend analysis shows the latest observed value is already at or above the configured critical threshold; urgent engineer review is recommended."
+  - id: PROG-GROWTH
+    kind: modifier
+    citation_id: INFRASCAN-PROG-1
+    clause_status: internal_heuristic
+    when: {profile: {eq: close_up}, growth_detected: {eq: true}}
+    escalate: 1
+    escalation_group: progression
+    flags: [active_growth]
+    text: "Change detection against the previous visit found new crack growth of {new_crack_length_px} px in length, so priority is raised."
+  - id: PROG-WIDEN
+    kind: modifier
+    citation_id: INFRASCAN-PROG-1
+    clause_status: internal_heuristic
+    when: {profile: {eq: close_up}, widening_detected: {eq: true}}
+    escalate: 1
+    escalation_group: progression
+    flags: [widening]
+    text: "Change detection against the previous visit found crack widening (width ratio {width_ratio}), so priority is raised."
+  - id: PROG-FORECAST
+    kind: modifier
+    citation_id: INFRASCAN-PROG-1
+    clause_status: internal_heuristic
+    when: {profile: {eq: close_up}, forecast_status: {eq: ok}}
+    flags: [forecast_available]
+    text: "Trend extrapolation of {forecast_metric_label} toward {forecast_threshold} {forecast_unit} gives an expected date of {expected_date} (earliest {earliest_date}, latest {latest_date}). Trend extrapolation only; not a validated structural failure model."
+  - id: PROG-UNREG
+    kind: modifier
+    citation_id: INFRASCAN-PROG-1
+    clause_status: internal_heuristic
+    when: {profile: {eq: close_up}, change_status: {eq: unregistered}}
+    flags: [change_unregistered]
+    text: "This image could not be registered with the previous visit, so no growth or widening statement is made."
+
+  # ------------------------------------------------ modifiers: Option B (uncertainty)
+  - id: UNC-HIGH
+    kind: modifier
+    citation_id: INFRASCAN-UNC-1
+    clause_status: internal_heuristic
+    when: {high_uncertainty: {eq: true}}
+    flags: [field_verification_required, high_model_uncertainty]
+    engineer_review: true
+    text: "Model uncertainty is high ({uncertainty_detail}); field verification by a qualified engineer is required before acting. {severity_band_text}"
+  - id: UNC-FALLBACK
+    kind: modifier
+    citation_id: INFRASCAN-UNC-1
+    clause_status: internal_heuristic
+    when: {fallback_flag: {eq: true}}
+    flags: [field_verification_required, hairline_fallback]
+    engineer_review: true
+    text: "The crack indication comes from the hairline tile classifier rather than a segmentation mask; confirm on site."

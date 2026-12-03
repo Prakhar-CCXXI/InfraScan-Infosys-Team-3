@@ -66,6 +66,7 @@ class DefectAnalysis(BaseModel):
     auto_profile: dict[str, Any] | None = None
     progression: dict[str, Any] | None = None
     uncertainty: dict[str, Any] | None = None
+    engineering_report: dict[str, Any] | None = None
     confidence_basis: str | None = Field(
         default=None, description="How confidence_score was derived (max_detection_confidence | not_available | mock)"
     )

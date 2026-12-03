@@ -1,3 +1,4 @@
+import os
 """FastAPI router for infrastructure damage analysis and AI predictions."""
 
 from datetime import datetime
@@ -525,6 +526,7 @@ def _serialize_analysis(pred: Prediction) -> dict[str, Any]:
         "autoProfile": details.get("auto_profile") or raw_inf.get("auto_profile"),
         "progression": details.get("progression"),
         "uncertainty": details.get("uncertainty") or raw_inf.get("uncertainty"),
+        "engineering_report": details.get("engineering_report"),
         "sample": False,
         "modelVersion": details.get("model_version") or f"InfraScan ({profile})",
         "images": {
@@ -807,6 +809,26 @@ async def process_and_store_image(
         except Exception:
             logger.warning("Progression step failed; saving prediction without it", exc_info=True)
 
+    # 7c. Deterministic Standards Rule Engine (sees CV + Option B uncertainty + Option A progression)
+    rule_recommended_action = inference_output.recommended_action
+    if os.getenv("INFRASCAN_ENABLE_RULE_ENGINE", "1") == "1":
+        try:
+            from data.ml.rules.rule_engine import evaluate_inspection
+
+            rule_input = dict(enriched_details)
+            raw_inf = enriched_details.get("raw_inference")
+            if isinstance(raw_inf, dict):
+                for k in ("measurements", "class_counts", "warnings", "severity"):
+                    if rule_input.get(k) is None and raw_inf.get(k) is not None:
+                        rule_input[k] = raw_inf[k]
+            report = evaluate_inspection(rule_input)
+            if report.get("status") == "ok":
+                enriched_details["engineering_report"] = report
+                if report.get("recommended_action"):
+                    rule_recommended_action = report["recommended_action"]
+        except Exception:
+            logger.warning("Rule engine failed; keeping fallback _ADVICE text", exc_info=True)
+
     # 8. Persist record
     prediction_record = Prediction(
         asset_id=asset_id,
@@ -814,7 +836,7 @@ async def process_and_store_image(
         image_filename=unique_filename,
         predicted_failure_date=prog_failure_date,
         confidence_score=inference_output.confidence_score,
-        recommended_action=inference_output.recommended_action,
+        recommended_action=rule_recommended_action,
         severity_level=inference_output.severity_level,
         defect_summary=inference_output.defect_summary,
         defect_details=enriched_details,
