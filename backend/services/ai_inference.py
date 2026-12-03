@@ -223,7 +223,7 @@ def _road_defects(raw: dict, inv: float, severity: str) -> list[dict]:
     return defects
 
 
-def _closeup_defects(mask_png: bytes | None, inv: float, severity: str) -> list[dict]:
+def _closeup_defects(mask_png: bytes | None, inv: float, severity: str, uncertainty: dict | None = None) -> list[dict]:
     """Connected crack components of the U-Net mask -> box + simplified polygon (original px)."""
     if not mask_png:
         return []
@@ -246,6 +246,19 @@ def _closeup_defects(mask_png: bytes | None, inv: float, severity: str) -> list[
                 pts = [[px + x, py + y] for px, py in c.tolist()]
         if pts is None:  # degenerate (1-px line): fall back to the component's box
             pts = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+        m_conf = None
+        if isinstance(uncertainty, dict):
+            u_comps = uncertainty.get("components") or []
+            if u_comps:
+                try:
+                    from data.ml.uncertainty.uncertainty_engine import match_box_confidence
+                    m_conf = match_box_confidence([x, y, x + w, y + h], u_comps)
+                except Exception:
+                    m_conf = None
+            if m_conf is None and uncertainty.get("image_crack_confidence") is not None:
+                m_conf = uncertainty.get("image_crack_confidence")
+            if m_conf is not None:
+                m_conf = round(max(0.0, min(1.0, float(m_conf))), 4)
         defects.append({
             "id": len(defects) + 1, "defect_type": "Crack", "severity": severity,
             "bounding_box": {"x_min": round(x * inv, 1), "y_min": round(y * inv, 1),
@@ -253,7 +266,7 @@ def _closeup_defects(mask_png: bytes | None, inv: float, severity: str) -> list[
                              "class_name": "crack", "confidence": None},
             "segmentation_mask": {"polygon": [[round(px * inv, 1), round(py * inv, 1)] for px, py in pts],
                                   "area_pixels": round(area * inv * inv, 1),
-                                  "estimated_length_px": None, "estimated_width_px": None, "mask_confidence": None},
+                                  "estimated_length_px": None, "estimated_width_px": None, "mask_confidence": m_conf},
         })
     return defects
 
@@ -392,8 +405,12 @@ class AIInferenceService:
 
         severity = _normalize_severity(_extract_severity_label(raw.get("severity")))
         dets = raw.get("detections", [])
+        unc = raw.get("uncertainty") if isinstance(raw.get("uncertainty"), dict) else None
+        img_conf = unc.get("image_crack_confidence") if unc else None
         if dets:
             confidence, basis = round(max(float(d["confidence"]) for d in dets), 4), "max_detection_confidence"
+        elif profile == "close_up" and img_conf is not None:
+            confidence, basis = round(max(0.0, min(1.0, float(img_conf))), 4), "calibrated_skeleton_probability"
         else:
             confidence, basis = 0.0, "not_available"
 
@@ -406,14 +423,14 @@ class AIInferenceService:
             summary = (f"Detected {len(defects)} road-surface defect(s): {', '.join(found)}." if defects
                        else f"No road-surface defects detected at confidence >= {conf}.")
         else:
-            defects = _closeup_defects(out.mask_png, inv, severity)
+            defects = _closeup_defects(out.mask_png, inv, severity, uncertainty=unc)
             meas = raw.get("measurements") or {}
             density = meas.get("crack_density_percent")
             summary = (f"Crack mask covers {density}% of the image across {len(defects)} crack component(s)." if defects
                        else "No cracks segmented in the image.")
 
         details = {
-            "source": "model", "profile": profile, "sensitivity": raw.get("sensitivity", "balanced"), "auto_profile": raw.get("auto_profile"), "total_defects": len(defects), "severity_level": severity,
+            "source": "model", "profile": profile, "sensitivity": raw.get("sensitivity", "balanced"), "auto_profile": raw.get("auto_profile"), "uncertainty": unc, "total_defects": len(defects), "severity_level": severity,
             "crack_density_percentage": density, "defects": defects, "summary": summary,
             "confidence_basis": basis, "class_counts": raw.get("class_counts"), "measurements": raw.get("measurements"),
             "warnings": list(raw.get("warnings", [])), "models": raw.get("models"),

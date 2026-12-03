@@ -524,6 +524,7 @@ def _serialize_analysis(pred: Prediction) -> dict[str, Any]:
         "sensitivity": details.get("sensitivity") or raw_inf.get("sensitivity") or "balanced",
         "autoProfile": details.get("auto_profile") or raw_inf.get("auto_profile"),
         "progression": details.get("progression"),
+        "uncertainty": details.get("uncertainty") or raw_inf.get("uncertainty"),
         "sample": False,
         "modelVersion": details.get("model_version") or f"InfraScan ({profile})",
         "images": {

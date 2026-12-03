@@ -133,7 +133,19 @@ def render_panel(bgr, res, gt=None, unet_mask=None, width=480):
 
 
 # ----------------------------- model-backed pipeline -----------------------------
-class HybridCrackPipeline:
+import sys as _sys
+_REPO_ROOT = str(Path(__file__).resolve().parents[3])
+if _REPO_ROOT not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT)
+try:
+    from data.ml.uncertainty.hybrid_uncertainty_mixin import UncertaintyTTAMixin
+except Exception:
+    class UncertaintyTTAMixin:  # type: ignore[no-redef]
+        def pop_uncertainty(self):
+            return None
+
+
+class _HybridCrackPipelineBase:
     def __init__(self, yolo_ckpt, unet_ckpt, device=None, encoder="resnet34", cfg: HybridConfig | None = None, use_onnx: bool | None = None):
         import segmentation_models_pytorch as smp
         import torch
@@ -319,3 +331,17 @@ class HybridCrackPipeline:
         if measure:
             res["measurements"] = crack_geometry(hybrid)
         return res
+
+
+class HybridCrackPipeline(UncertaintyTTAMixin, _HybridCrackPipelineBase):
+    def _pad_run(self, x):
+        out = super()._pad_run(x)
+        if isinstance(out, np.ndarray) and hasattr(x, "device"):
+            if out.ndim == 2:
+                out = out[None, None, :, :]
+            elif out.ndim == 3:
+                out = out[None, :, :, :]
+            out = self.torch.from_numpy(np.ascontiguousarray(out)).to(
+                device=x.device, dtype=self.torch.float32
+            )
+        return out

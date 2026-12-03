@@ -395,6 +395,29 @@ class InferenceService:
         pipe = self._ensure_closeup()
         preset = SENSITIVITY_PRESETS.get(sensitivity, SENSITIVITY_PRESETS["balanced"])
         thr = self.cfg.unet_thr if sensitivity == "balanced" else float(preset["unet_thr"])
+
+        ucfg = None
+        cp = None
+        conformal_meta = None
+        try:
+            import os as _os
+            from data.ml.uncertainty.uncertainty_engine import (
+                component_confidence,
+                conformal_preset,
+                get_config,
+                preset_density_band,
+                recalibrate_probs,
+                severity_certainty_band,
+            )
+            ucfg = get_config()
+            if _os.getenv("INFRASCAN_USE_CONFORMAL_PRESETS") == "1":
+                cp = conformal_preset(ucfg, sensitivity)
+                if cp:
+                    thr = float(cp["unet_thr"])
+                    conformal_meta = {"alpha": cp["alpha"], "unet_thr": cp["unet_thr"]}
+        except Exception as exc:
+            logger.warning("Uncertainty engine config unavailable: %s", exc)
+
         hybrid = self._hybrid_cfg is not None and getattr(pipe, "yolo", None) is not None
         if hybrid:
             run_cfg = (
@@ -407,9 +430,17 @@ class InferenceService:
                     yolo_conf=float(preset["yolo_conf"]),
                 )
             )
+            if cp:
+                run_cfg = replace(
+                    run_cfg,
+                    t_out=float(cp["t_out"]),
+                    t_in=min(float(run_cfg.t_in), float(cp["t_in_cap"])),
+                )
             res, name, keys = pipe.predict(bgr, run_cfg, measure=True), "hybrid_dual_threshold", ("unet", "yolo")
         else:
             res, name, keys = predict_unet_only(pipe, bgr, thr, measure=True), "unet_only", ("unet",)
+
+        raw_unc = pipe.pop_uncertainty() if hasattr(pipe, "pop_uncertainty") else None
 
         n_blobs = 0
         try:
@@ -484,6 +515,34 @@ class InferenceService:
                 if classify:
                     raise
                 logger.warning("SDNET2018 fallback classifier skipped: %s", exc)
+
+        if conformal_meta:
+            out["conformal_preset"] = conformal_meta
+        if raw_unc is not None and ucfg is not None:
+            try:
+                unet_prob = res.get("hybrid_prob")
+                if unet_prob is None:
+                    unet_prob = res.get("unet_prob")
+                if unet_prob is not None:
+                    t_eff = 1.0 if raw_unc.get("probs_temperature_applied") else ucfg.temperature
+                    p_cal = recalibrate_probs(unet_prob, t_eff)
+                    comps, img_conf = component_confidence(res["hybrid_mask"], p_cal)
+                    raw_unc.update(
+                        components=comps,
+                        image_crack_confidence=img_conf,
+                        density_band_percent=preset_density_band(p_cal, ucfg),
+                        severity_band=severity_certainty_band(
+                            (out.get("severity") or {}).get("score_0_100"),
+                            image_crack_confidence=img_conf,
+                            image_uncertainty=raw_unc.get("image_uncertainty"),
+                        ),
+                    )
+                hi_thr = getattr(ucfg, "high_uncertainty", getattr(ucfg, "tau", 0.75))
+                if raw_unc.get("image_uncertainty", 0.0) >= hi_thr:
+                    out.setdefault("warnings", []).append("HIGH_MODEL_UNCERTAINTY")
+                out["uncertainty"] = raw_unc
+            except Exception as exc:
+                logger.warning("Uncertainty post-processing skipped: %s", exc)
 
         ov = None
         if return_overlay:
